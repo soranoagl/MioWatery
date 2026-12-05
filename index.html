@@ -14220,7 +14220,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.65),inset 0 1px 0 rgba(255,255,255,
     #endif
     uniform sampler2D uWall;
     uniform vec4 uRect,uRadii,uWallRect;
-    uniform float uInk;
+    uniform float uInk,uMirror;
     varying vec2 vLocal,vScreen;
     float rounded(vec2 p,vec2 b,float r){
       vec2 q=abs(p)-b+r;
@@ -14232,28 +14232,91 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.65),inset 0 1px 0 rgba(255,255,255,
       float d=rounded(p,halfSize,r);
       float mask=1.-smoothstep(-0.85,0.,d);
       if(mask<=0.) discard;
-      vec2 offset=abs(p), ray=p/max(length(p),0.001);
+      if(uMirror<.5){
+        vec2 offset=abs(p), ray=p/max(length(p),0.001);
+        float depth=-d;
+        float radial=clamp(length(p/max(halfSize,vec2(1.)))*0.84,0.,1.);
+        vec2 wave=vec2(sin(vLocal.y*.092+vLocal.x*.037),sin(vLocal.x*.055-vLocal.y*.068))*0.83;
+        // One continuous lens, with a soft body and stronger bend near the bevel.
+        vec2 bend=ray*(1.7*radial+3.5*radial*radial)+wave*(.46+.65*radial);
+        vec2 edgeNormal=sign(p)*max(offset-halfSize+r,0.);
+        if(max(offset.x-halfSize.x+r,offset.y-halfSize.y+r)<=0.)
+          edgeNormal=((offset.x-halfSize.x)>(offset.y-halfSize.y))?vec2(sign(p.x),0.):vec2(0.,sign(p.y));
+        float n=length(edgeNormal);
+        if(n>0.001) bend+=edgeNormal/n*8.5*exp(-depth*.155);
+        vec2 uv=clamp((vScreen-bend-uWallRect.xy)/uWallRect.zw,0.,1.);
+        vec3 col=texture2D(uWall,uv).rgb;
+        // Black dye darkens the sampled wallpaper; it does not obscure the texture.
+        col*=mix(vec3(1.),vec3(.80,.81,.84),uInk);
+        float a=atan(p.y/halfSize.y,p.x/halfSize.x);
+        float hd=(d+.87)/.62, ul=(a+2.38)/.61, br=(a-.76)/.62;
+        float hair=exp(-hd*hd);
+        float lu=exp(-ul*ul);
+        float rd=exp(-br*br);
+        float shine=hair*(lu*.62+rd*.38);
+        col=mix(col,vec3(1.),shine);
+        gl_FragColor=vec4(col,mask);
+        return;
+      }
+      // Independently authored adaptive optics. Design sources: Apple WWDC 219
+      // and @whereyanlands 液态玻璃 v3. Keep scroll layer/geometry unchanged.
+      float size=smoothstep(46.,190.,uRect.w);
       float depth=-d;
-      float radial=clamp(length(p/max(halfSize,vec2(1.)))*0.84,0.,1.);
-      vec2 wave=vec2(sin(vLocal.y*.092+vLocal.x*.037),sin(vLocal.x*.055-vLocal.y*.068))*0.83;
-      // One continuous lens, with a soft body and stronger bend near the bevel.
-      vec2 bend=ray*(1.7*radial+3.5*radial*radial)+wave*(.46+.65*radial);
-      vec2 edgeNormal=sign(p)*max(offset-halfSize+r,0.);
-      if(max(offset.x-halfSize.x+r,offset.y-halfSize.y+r)<=0.)
-        edgeNormal=((offset.x-halfSize.x)>(offset.y-halfSize.y))?vec2(sign(p.x),0.):vec2(0.,sign(p.y));
-      float n=length(edgeNormal);
-      if(n>0.001) bend+=edgeNormal/n*8.5*exp(-depth*.155);
+      vec2 q=abs(p)-halfSize+r;
+      vec2 corner=max(q,0.);
+      vec2 normal;
+      float cornerLen=length(corner);
+      if(cornerLen>.001){normal=sign(p)*corner/cornerLen;}
+      else {
+        // Soft nearest-edge transition avoids a seam through the middle.
+        float tx=smoothstep(-3.,3.,q.x-q.y);
+        normal=vec2(tx*sign(p.x),(1.-tx)*sign(p.y));
+      }
+      vec2 uvp=p/max(halfSize,vec2(1.));
+      float bezel=mix(5.5,12.5,size);
+      float profile=exp(-depth/bezel);
+      float slope=atan(1.72*profile);
+      float refracted=asin(sin(slope)/1.46);
+      float displacement=(tan(slope)-tan(refracted))*mix(10.4,15.8,size);
+      // Give tall surfaces a low-frequency lens through the body, not just an outline.
+      vec2 lens=uvp*mix(1.4,4.6,size)*(1.-.4*profile);
+      float waveField=sin(vLocal.y*.034+vLocal.x*.019);
+      lens+=size*.66*vec2(waveField,sin(vLocal.x*.028-vLocal.y*.021));
+      vec2 bend=normal*displacement+lens;
       vec2 uv=clamp((vScreen-bend-uWallRect.xy)/uWallRect.zw,0.,1.);
       vec3 col=texture2D(uWall,uv).rgb;
-      // Black dye darkens the sampled wallpaper; it does not obscure the texture.
-      col*=mix(vec3(1.),vec3(.80,.81,.84),uInk);
-      float a=atan(p.y/halfSize.y,p.x/halfSize.x);
-      float hd=(d+.87)/.62, ul=(a+2.38)/.61, br=(a-.76)/.62;
+      if(size>.025){
+        float soft=(.8+size*.9)*(1.+.68*profile);
+        vec2 px=vec2(soft)/uWallRect.zw;
+        vec3 nearby=(texture2D(uWall,uv+px*vec2(1.,1.)).rgb+
+          texture2D(uWall,uv+px*vec2(-1.,1.)).rgb+
+          texture2D(uWall,uv+px*vec2(-1.,-1.)).rgb+
+          texture2D(uWall,uv+px*vec2(1.,-1.)).rgb)*.25;
+        col=mix(col,nearby,size*mix(.17,.32,profile));
+      }
+      // Existing presets keep their original dye. The new mirror preset
+      // uses the very same colorless optical body on both sides.
+      float mirror=uInk;
+      float a=atan(uvp.y,uvp.x);
+      float hd=(d+.89)/mix(.63,.84,size), ul=(a+2.28)/.68, br=(a-.76)/.65;
       float hair=exp(-hd*hd);
-      float lu=exp(-ul*ul);
-      float rd=exp(-br*br);
-      float shine=hair*(lu*.62+rd*.38);
-      col=mix(col,vec3(1.),shine);
+      float primary=exp(-ul*ul),secondary=exp(-br*br);
+      // Hairline and a sparse, shaped inner reflection, not a white full stroke.
+      float reflectWeight=primary*.60+secondary*.38;
+      float shoulder=exp(-max(0.,depth-1.5)/mix(2.1,5.0,size));
+      float side=abs(normal.x)*(1.-max(primary,secondary));
+      col*=1.-side*shoulder*mix(.085,.128,size);
+      col=mix(col,vec3(1.),clamp(hair*reflectWeight+
+         size*shoulder*(.085*primary+.041*secondary),0.,.71));
+      // Dark reflected environment on a bevel, never a fill. One corner
+      // gathers a broader reflection, the opposite side a thin dark seam.
+      float sweep=(uvp.y-uvp.x)*.72+.23;
+      float band=.23+.77*smoothstep(-.34,.92,sweep);
+      float grazing=clamp((1.-depth/mix(7.,11.,size)),0.,1.);
+      float crescent=grazing*grazing*(.22+.48*side);
+      float darkHair=exp(-hd*hd)*(.31+.46*side);
+      float darkReflection=mirror*band*(crescent*.60+darkHair*.48)*(1.-.82*primary);
+      col=mix(col,col*.09,darkReflection);
       gl_FragColor=vec4(col,mask);
     }`;
   let gl, res, requested=0, loaded=null, url='', savedImage=null, uploadedColor='', stopped=false;
@@ -14275,7 +14338,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.65),inset 0 1px 0 rgba(255,255,255,
       gl.attachShader(res.program,vs);gl.attachShader(res.program,fs);gl.linkProgram(res.program);
       if(!gl.getProgramParameter(res.program,gl.LINK_STATUS))throw Error('link');
       res.uniform={};
-      for(const k of ['uRect','uView','uWall','uWallRect','uRadii','uInk'])res.uniform[k]=gl.getUniformLocation(res.program,k);
+      for(const k of ['uRect','uView','uWall','uWallRect','uRadii','uInk','uMirror'])res.uniform[k]=gl.getUniformLocation(res.program,k);
       res.attrib=gl.getAttribLocation(res.program,'a');
       gl.bindBuffer(gl.ARRAY_BUFFER,res.buffer);
       gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);
@@ -14360,6 +14423,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.65),inset 0 1px 0 rgba(255,255,255,
     if(style.getPropertyValue('--mio-optics-v1').trim()!=='1' || reduced.matches){
       release();return;
     }
+    const mirrorPreset=style.getPropertyValue('--mio-optics-mirror').trim()==='1'?1:0;
     const src=getWall(style.backgroundImage);
     if(src!==url){
       url=src;loaded=null;quiet();
@@ -14406,7 +14470,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.65),inset 0 1px 0 rgba(255,255,255,
     gl.bindBuffer(gl.ARRAY_BUFFER,res.buffer);gl.enableVertexAttribArray(res.attrib);gl.vertexAttribPointer(res.attrib,2,gl.FLOAT,false,0,0);
     // Project stationary #v-chat's existing centered-cover wallpaper into
     // the current content strip instead of relaying out the glass shapes.
-    gl.uniform2f(u.uView,w,stripH);
+    gl.uniform2f(u.uView,w,stripH);gl.uniform1f(u.uMirror,mirrorPreset);
     gl.uniform4f(u.uWallRect,b.left+(W-ww)/2-frameX+x,b.top+(H-wh)/2-frameY+y-stripTop,ww,wh);
     for(const q of boxes){
       if(q.y+q.h<=stripTop||q.y>=stripTop+stripH)continue;
