@@ -14297,10 +14297,13 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.65),inset 0 1px 0 rgba(255,255,255,
       // Existing presets keep their original dye. The new mirror preset
       // uses the very same colorless optical body on both sides.
       float mirror=uInk;
-      float a=atan(uvp.y,uvp.x);
-      float hd=(d+.89)/mix(.63,.84,size), ul=(a+2.28)/.68, br=(a-.76)/.65;
+      // Evaluate directional light on a vector. An angle itself wraps at
+      // the left midpoint, which used to split the highlight and reflection.
+      vec2 faceDirection=uvp/max(length(uvp),.001);
+      float hd=(d+.89)/mix(.63,.84,size);
       float hair=exp(-hd*hd);
-      float primary=exp(-ul*ul),secondary=exp(-br*br);
+      float primary=exp(4.325*(dot(faceDirection,vec2(cos(-2.28),sin(-2.28)))-1.));
+      float secondary=exp(4.734*(dot(faceDirection,vec2(cos(-.76),sin(-.76)))-1.));
       // Hairline and a sparse, shaped inner reflection, not a white full stroke.
       float reflectWeight=primary*.60+secondary*.38;
       float shoulder=exp(-max(0.,depth-1.5)/mix(2.1,5.0,size));
